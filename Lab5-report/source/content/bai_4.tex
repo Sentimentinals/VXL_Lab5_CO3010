@@ -1,0 +1,570 @@
+\chap{A Cooperative Scheduler}
+
+\section{System Architecture}
+
+The cooperative scheduler uses a \textbf{priority queue with relative delay} approach. The key concept: instead of storing absolute execution times, each task stores the delay \textit{relative to the previous task}. This allows O(1) complexity for the update function.
+
+\textbf{Three main components:}
+\begin{itemize}
+    \item \texttt{SCH\_Update()}: Runs in timer ISR (every 10ms), decrements delay counter
+    \item \texttt{SCH\_Dispatch\_Tasks()}: Runs in main loop, executes ready tasks
+    \item \texttt{SCH\_Add\_Task()}: Inserts tasks maintaining sorted order
+\end{itemize}
+
+\section{Data Structures}
+
+\subsection{Task Structure}
+
+\begin{lstlisting}[language=C, caption=Task Structure (scheduler.h)]
+typedef struct {
+    void (*pTask)(void);    // Function pointer to task
+    uint32_t Delay;         // Ticks until execution (RELATIVE!)
+    uint32_t Period;        // Repetition interval (0 = one-shot)
+    uint8_t RunMe;          // Ready flag (set by Update, cleared by Dispatch)
+    uint32_t TaskID;        // Unique identifier
+} sTasks;
+
+#define SCH_MAX_TASKS 40
+\end{lstlisting}
+
+\textbf{Global variables:}
+\begin{lstlisting}[language=C, caption=Global Variables (scheduler.c)]
+sTasks SCH_tasks_G[SCH_MAX_TASKS];  // Task array
+uint8_t current_index_task = 0;      // Number of active tasks
+uint32_t nextTaskID = 1;             // Next ID to assign
+\end{lstlisting}
+
+\textbf{Why relative delay?} 
+
+Instead of this (absolute time):
+\begin{verbatim}
+Task[0]: Delay=100  → runs at t=100ms
+Task[1]: Delay=300  → runs at t=300ms
+\end{verbatim}
+
+We use this (relative delay):
+\begin{verbatim}
+Task[0]: Delay=100  → runs 100ms from now
+Task[1]: Delay=200  → runs 200ms AFTER Task[0]
+\end{verbatim}
+
+Benefit: \texttt{SCH\_Update()} only needs to decrement \texttt{Task[0].Delay} → O(1) complexity!
+
+\section{Core Functions}
+
+\subsection{Initialization}
+
+\begin{lstlisting}[language=C, caption=SCH\_Init() - Initialize Scheduler]
+void SCH_Init(void) {
+    current_index_task = 0;
+    unsigned char i;
+    for (i = 0; i < SCH_MAX_TASKS; i++) {
+        SCH_tasks_G[i].pTask = 0x0000;    // NULL = empty slot
+        SCH_tasks_G[i].Delay = 0;
+        SCH_tasks_G[i].Period = 0;
+        SCH_tasks_G[i].RunMe = 0;
+        SCH_tasks_G[i].TaskID = 0;
+    }
+    nextTaskID = 1;  // IDs start from 1
+}
+\end{lstlisting}
+
+\textbf{Purpose:} Reset all task slots to empty state. Must be called before adding tasks.
+
+\subsection{Update Function - O(1) Complexity}
+
+\begin{lstlisting}[language=C, caption=SCH\_Update() - Called by Timer ISR Every 10ms]
+void SCH_Update(void) {
+    if (SCH_tasks_G[0].pTask) {           // Check if task exists
+        if (SCH_tasks_G[0].Delay > 0) {
+            SCH_tasks_G[0].Delay--;       // Countdown
+        }
+        
+        if (SCH_tasks_G[0].Delay == 0 && SCH_tasks_G[0].RunMe == 0) {
+            SCH_tasks_G[0].RunMe = 1;     // Mark ready
+        }
+    }
+}
+
+// Timer callback
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
+    SCH_Update();
+}
+\end{lstlisting}
+
+\textbf{How it works:}
+\begin{enumerate}
+    \item Timer interrupt triggers every 10ms
+    \item \texttt{SCH\_Update()} is called
+    \item Only processes \texttt{Task[0]} (always the next task due to relative delays)
+    \item If \texttt{Delay > 0}: decrement by 1
+    \item If \texttt{Delay == 0}: set \texttt{RunMe = 1} (signal to dispatcher)
+\end{enumerate}
+
+\textbf{Why O(1)?} Because we only check the first task, not all tasks!
+
+\subsection{Add Task Function - Priority Queue Insertion}
+
+This is the most complex function. It maintains the sorted order of tasks.
+
+\begin{lstlisting}[language=C, caption=SCH\_Add\_Task() - Insert Task in Sorted Order]
+uint32_t SCH_Add_Task(void (*pFunction)(), uint32_t DELAY, uint32_t PERIOD) {
+    unsigned char Index = 0;
+    uint32_t taskID = nextTaskID++;    // Generate unique ID
+    
+    // Case 1: Empty array
+    if (current_index_task == 0) {
+        SCH_tasks_G[0].pTask = pFunction;
+        SCH_tasks_G[0].Delay = DELAY;
+        SCH_tasks_G[0].Period = PERIOD;
+        SCH_tasks_G[0].RunMe = 0;
+        SCH_tasks_G[0].TaskID = taskID;
+        current_index_task++;
+        return taskID;
+    }
+    
+    // Case 2: Find insertion position
+    while ((Index < current_index_task) && (current_index_task < SCH_MAX_TASKS)) {
+        if (SCH_tasks_G[Index].Delay > DELAY) {
+            // Found position - shift tasks right
+            for (int i = current_index_task; i > Index; i--) {
+                SCH_tasks_G[i] = SCH_tasks_G[i - 1];
+            }
+            // Insert new task
+            SCH_tasks_G[Index].pTask = pFunction;
+            SCH_tasks_G[Index].Delay = DELAY;
+            SCH_tasks_G[Index].Period = PERIOD;
+            SCH_tasks_G[Index].RunMe = 0;
+            SCH_tasks_G[Index].TaskID = taskID;
+            current_index_task++;
+            
+            // CRITICAL: Adjust next task's delay
+            if (Index + 1 < current_index_task) {
+                SCH_tasks_G[Index + 1].Delay -= DELAY;
+            }
+            return taskID;
+        }
+        // Convert absolute to relative
+        DELAY -= SCH_tasks_G[Index].Delay;
+        Index++;
+    }
+    
+    // Case 3: Add at end
+    if (Index == current_index_task && current_index_task < SCH_MAX_TASKS) {
+        SCH_tasks_G[Index].pTask = pFunction;
+        SCH_tasks_G[Index].Delay = DELAY;
+        SCH_tasks_G[Index].Period = PERIOD;
+        SCH_tasks_G[Index].RunMe = 0;
+        SCH_tasks_G[Index].TaskID = taskID;
+        current_index_task++;
+        return taskID;
+    }
+    
+    return 0;  // Failed (array full)
+}
+\end{lstlisting}
+
+\textbf{Example: Adding task with DELAY=150ms}
+
+Initial state:
+\begin{verbatim}
+Task[0]: Delay=100  (runs at t=100ms)
+Task[1]: Delay=200  (runs at t=300ms)
+\end{verbatim}
+
+Step-by-step execution:
+\begin{enumerate}
+    \item Index=0: Check if 100 > 150? NO
+    \item Convert: DELAY = 150 - 100 = 50 (now relative to Task[0])
+    \item Index=1: Check if 200 > 50? YES - found insertion point!
+    \item Shift Task[1] to Task[2]
+    \item Insert new task at Index=1 with Delay=50
+    \item Adjust Task[2]: Delay = 200 - 50 = 150
+\end{enumerate}
+
+Final state:
+\begin{verbatim}
+Task[0]: Delay=100  (t=100ms)
+Task[1]: Delay=50   (t=150ms) ← NEW
+Task[2]: Delay=150  (t=300ms) ← ADJUSTED
+\end{verbatim}
+
+\subsection{Dispatch Function - Execute Ready Tasks}
+
+\begin{lstlisting}[language=C, caption=SCH\_Dispatch\_Tasks() - Execute Tasks]
+void SCH_Dispatch_Tasks(void) {
+    if (SCH_tasks_G[0].RunMe > 0) {
+        (*SCH_tasks_G[0].pTask)();     // Call task function
+        SCH_tasks_G[0].RunMe = 0;      // Clear flag
+        
+        if (SCH_tasks_G[0].Period == 0) {
+            // One-shot task: delete it
+            uint32_t TaskID_temp = SCH_tasks_G[0].TaskID;
+            SCH_Delete_Task(TaskID_temp);
+        } else {
+            // Periodic task: reschedule it
+            SCH_tasks_G[0].Delay = SCH_tasks_G[0].Period;
+            sTasks temp = SCH_tasks_G[0];
+            
+            // Remove from position 0
+            for (int i = 0; i < current_index_task - 1; i++) {
+                SCH_tasks_G[i] = SCH_tasks_G[i + 1];
+            }
+            current_index_task--;
+            
+            // Reinsert at correct position (same logic as Add Task)
+            unsigned char Index = 0;
+            uint32_t DELAY = temp.Delay;
+            
+            if (current_index_task == 0) {
+                SCH_tasks_G[0] = temp;
+                current_index_task++;
+            } else {
+                // Find position and insert
+                while ((Index < current_index_task) && 
+                       (current_index_task < SCH_MAX_TASKS)) {
+                    if (SCH_tasks_G[Index].Delay > DELAY) {
+                        for (int i = current_index_task; i > Index; i--) {
+                            SCH_tasks_G[i] = SCH_tasks_G[i - 1];
+                        }
+                        SCH_tasks_G[Index] = temp;
+                        SCH_tasks_G[Index].Delay = DELAY;
+                        current_index_task++;
+                        if (Index + 1 < current_index_task) {
+                            SCH_tasks_G[Index + 1].Delay -= DELAY;
+                        }
+                        break;
+                    }
+                    DELAY -= SCH_tasks_G[Index].Delay;
+                    Index++;
+                }
+                if (Index == current_index_task && 
+                    current_index_task < SCH_MAX_TASKS) {
+                    SCH_tasks_G[Index] = temp;
+                    SCH_tasks_G[Index].Delay = DELAY;
+                    current_index_task++;
+                }
+            }
+        }
+    }
+}
+\end{lstlisting}
+
+\textbf{Execution flow:}
+\begin{enumerate}
+    \item Check if \texttt{Task[0].RunMe == 1}
+    \item Execute task via function pointer: \texttt{(*pTask)()}
+    \item Clear \texttt{RunMe} flag
+    \item If \texttt{Period == 0}: Delete task (one-shot)
+    \item If \texttt{Period > 0}: Set \texttt{Delay = Period}, remove from front, reinsert in sorted position
+\end{enumerate}
+
+\subsection{Delete Task Function}
+
+\begin{lstlisting}[language=C, caption=SCH\_Delete\_Task() - Remove Task by ID]
+int SCH_Find_Task_By_ID(uint32_t taskID) {
+    for (int i = 0; i < current_index_task; i++) {
+        if (SCH_tasks_G[i].TaskID == taskID) {
+            return i;
+        }
+    }
+    return -1;  // Not found
+}
+
+uint8_t SCH_Delete_Task(uint32_t taskID) {
+    int task_index = SCH_Find_Task_By_ID(taskID);
+    if (task_index == -1) return 1;  // Error
+    
+    // CRITICAL: Add delay to next task (maintain relative delays)
+    if (task_index + 1 < current_index_task) {
+        SCH_tasks_G[task_index + 1].Delay += SCH_tasks_G[task_index].Delay;
+    }
+    
+    // Shift array left
+    for (int i = task_index; i < current_index_task - 1; i++) {
+        SCH_tasks_G[i] = SCH_tasks_G[i + 1];
+    }
+    
+    // Clear last slot
+    current_index_task--;
+    SCH_tasks_G[current_index_task].pTask = 0x0000;
+    SCH_tasks_G[current_index_task].Delay = 0;
+    SCH_tasks_G[current_index_task].Period = 0;
+    SCH_tasks_G[current_index_task].RunMe = 0;
+    SCH_tasks_G[current_index_task].TaskID = 0;
+    
+    return 0;  // Success
+}
+\end{lstlisting}
+
+\textbf{Why adjust delay?} When deleting \texttt{Task[1]}:
+\begin{verbatim}
+Before:
+Task[0]: Delay=100
+Task[1]: Delay=50   ← DELETE
+Task[2]: Delay=100
+
+After adjustment:
+Task[0]: Delay=100
+Task[2]: Delay=150  ← Added 50 from deleted task
+
+After shift:
+Task[0]: Delay=100
+Task[1]: Delay=150  (was Task[2])
+\end{verbatim}
+
+\section{Application Implementation}
+
+\subsection{Timer Configuration}
+
+\begin{lstlisting}[language=C, caption=Timer 2 Configuration - 10ms Tick]
+static void MX_TIM2_Init(void) {
+    htim2.Instance = TIM2;
+    htim2.Init.Prescaler = 7999;      // 8MHz / 8000 = 1kHz
+    htim2.Init.Period = 9;            // Count 0-9 = 10 ticks
+    // Result: 1kHz / 10 = 100Hz = 10ms per interrupt
+    
+    htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
+    htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+    htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+    
+    HAL_TIM_Base_Init(&htim2);
+    // ... clock source configuration ...
+}
+\end{lstlisting}
+
+\subsection{Main Program}
+
+\begin{lstlisting}[language=C, caption=Main Application - 5 LED Demo]
+int main(void) {
+    HAL_Init();
+    SystemClock_Config();
+    MX_GPIO_Init();
+    MX_TIM2_Init();
+    HAL_TIM_Base_Start_IT(&htim2);  // Start timer interrupt
+    
+    SCH_Init();  // Initialize scheduler
+    
+    // Add 5 periodic tasks with staggered delays
+    SCH_Add_Task(blink_GREEN, 0, 50);      // 0ms delay, 500ms period
+    SCH_Add_Task(blink_AQUA, 100, 100);    // 1000ms delay, 1000ms period
+    SCH_Add_Task(blink_PINK, 200, 150);    // 2000ms delay, 1500ms period
+    SCH_Add_Task(blink_RED, 300, 200);     // 3000ms delay, 2000ms period
+    SCH_Add_Task(blink_YELLOW, 400, 250);  // 4000ms delay, 2500ms period
+    
+    while (1) {
+        SCH_Dispatch_Tasks();  // Continuously check and execute tasks
+    }
+}
+\end{lstlisting}
+
+\textbf{Priority queue after initialization:}
+\begin{verbatim}
+Task[0]: blink_GREEN,  Delay=0,   Period=50
+Task[1]: blink_AQUA,   Delay=100, Period=100
+Task[2]: blink_PINK,   Delay=100, Period=150
+Task[3]: blink_RED,    Delay=100, Period=200
+Task[4]: blink_YELLOW, Delay=100, Period=250
+\end{verbatim}
+
+\subsection{LED Task Functions}
+
+\begin{lstlisting}[language=C, caption=Task Functions - Simple GPIO Toggle]
+void blink_GREEN(void) {
+    HAL_GPIO_TogglePin(LED_1_GPIO_Port, LED_1_Pin);
+}
+
+void blink_AQUA(void) {
+    HAL_GPIO_TogglePin(LED_2_GPIO_Port, LED_2_Pin);
+}
+
+void blink_PINK(void) {
+    HAL_GPIO_TogglePin(LED_3_GPIO_Port, LED_3_Pin);
+}
+
+void blink_RED(void) {
+    HAL_GPIO_TogglePin(LED_4_GPIO_Port, LED_4_Pin);
+}
+
+void blink_YELLOW(void) {
+    HAL_GPIO_TogglePin(LED_5_GPIO_Port, LED_5_Pin);
+}
+\end{lstlisting}
+
+\textbf{Key characteristics:}
+\begin{itemize}
+    \item Fast execution (microseconds)
+    \item No delays or blocking operations
+    \item Perfect for cooperative scheduler
+\end{itemize}
+
+\section{System Timing Example}
+
+\textbf{Timeline for first 2 seconds:}
+
+\begin{table}[h]
+\small
+\begin{tabular}{|l|l|l|}
+\hline
+\textbf{Time} & \textbf{Event} & \textbf{Action} \\ \hline
+t=0ms & Task[0].Delay=0 & GREEN toggle \#1, reschedule \\ \hline
+t=10ms & SCH\_Update() & Task[0].Delay-- (50→49) \\ \hline
+t=500ms & Task[0].Delay=0 & GREEN toggle \#2 \\ \hline
+t=1000ms & Task[1].Delay=0 & AQUA toggle \#1, GREEN toggle \#3 \\ \hline
+t=1500ms & Task[0].Delay=0 & GREEN toggle \#4 \\ \hline
+t=2000ms & Multiple ready & GREEN \#5, AQUA \#2, PINK \#1 \\ \hline
+\end{tabular}
+\caption{System Timing Example}
+\end{table}
+
+\textbf{Expected toggle counts in 5 seconds:}
+\begin{itemize}
+    \item GREEN (500ms): 11 toggles
+    \item AQUA (1000ms): 5 toggles
+    \item PINK (1500ms): 3 toggles
+    \item RED (2000ms): 2 toggles
+    \item YELLOW (2500ms): 1 toggle
+\end{itemize}
+
+\section{Proteus Simulation}
+
+\begin{figure}[!htp]
+    \centering
+    \fbox{\parbox{0.9\textwidth}{
+        \centering
+        \vspace{3cm}
+        \textit{[Insert Proteus simulation schematic here]}\\
+        \textit{Shows STM32F103C6 connected to 5 LEDs}\\
+        \textit{Each LED with current-limiting resistor}
+        \vspace{3cm}
+    }}
+    \caption{Proteus Simulation Schematic}
+    \label{fig:proteus_schematic}
+\end{figure}
+
+\begin{figure}[!htp]
+    \centering
+    \fbox{\parbox{0.9\textwidth}{
+        \centering
+        \vspace{3cm}
+        \textit{[Insert simulation running screenshot here]}\\
+        \textit{Demonstrates all 5 LEDs blinking at different rates}
+        \vspace{3cm}
+    }}
+    \caption{Proteus Simulation Running}
+    \label{fig:proteus_running}
+\end{figure}
+
+\section{Algorithm Complexity Analysis}
+
+\subsection{Why O(1) Instead of O(n)?}
+
+The scheduler achieves O(1) complexity for the critical path (ISR) by using \textbf{relative delay with insertion sort} to maintain a sorted priority queue.
+
+\textbf{Traditional approach (O(n)):}
+\begin{lstlisting}[language=C]
+// Absolute time - Update must process ALL tasks
+Task[0]: Delay = 100  // Runs at t=100ms
+Task[1]: Delay = 300  // Runs at t=300ms
+Task[2]: Delay = 500  // Runs at t=500ms
+
+void SCH_Update(void) {
+    for (int i = 0; i < current_index_task; i++) {  // O(n)!
+        SCH_tasks_G[i].Delay--;
+    }
+}
+\end{lstlisting}
+\textit{Problem: Must decrement ALL tasks on every tick → O(n) complexity}
+
+\textbf{Our approach (O(1)):}
+\begin{lstlisting}[language=C]
+// Relative delay - Update only processes Task[0]
+Task[0]: Delay = 100  // Runs 100ms from now
+Task[1]: Delay = 200  // Runs 200ms AFTER Task[0]
+Task[2]: Delay = 200  // Runs 200ms AFTER Task[1]
+
+void SCH_Update(void) {
+    if (SCH_tasks_G[0].Delay > 0) {
+        SCH_tasks_G[0].Delay--;  // O(1)!
+    }
+}
+\end{lstlisting}
+\textit{Solution: Only decrement first task → O(1) complexity}
+
+\textbf{Why relative delay works:}
+\begin{itemize}
+    \item Each task's delay is relative to the previous task
+    \item Array automatically sorted by absolute execution time
+    \item Task[0] always has the smallest delay
+    \item Only Task[0] needs counting, others wait
+\end{itemize}
+
+\subsection{Sorting Algorithm: Insertion Sort with Delay Adjustment}
+
+The scheduler uses \textbf{Insertion Sort} to maintain sorted order when adding tasks:
+
+\textbf{Algorithm steps in SCH\_Add\_Task():}
+\begin{enumerate}
+    \item \textbf{Find insertion position} (O(n) search)
+    \item \textbf{Shift elements} right to make space (O(n) shift)
+    \item \textbf{Insert new task} at correct position
+    \item \textbf{Adjust delays} to maintain relative timing
+\end{enumerate}
+
+\textbf{Example: Add task with Delay=150 into sorted array}
+\begin{verbatim}
+Initial array:
+Task[0]: Delay=100
+Task[1]: Delay=200
+
+Add task with Delay=150:
+1. Index=0: 100 > 150? NO → DELAY = 150-100 = 50
+2. Index=1: 200 > 50? YES → INSERT at Index=1
+3. Shift: Task[2] = Task[1]
+4. Insert: Task[1] = new task, Delay=50
+5. Adjust: Task[2].Delay = 200-50 = 150
+
+Result:
+Task[0]: Delay=100
+Task[1]: Delay=50   ← NEW, properly sorted!
+Task[2]: Delay=150  ← Adjusted
+\end{verbatim}
+
+\textbf{Why not Quick Sort/Bubble Sort?}
+\begin{itemize}
+    \item \textbf{Quick Sort}: Needs complete array sort → O(n log n)
+    \item \textbf{Bubble Sort}: Compares all pairs → O(n²)
+    \item \textbf{Insertion Sort}: Inserts one element at a time → O(n) per insertion
+    \item \textbf{Our case}: Add tasks incrementally → Insertion Sort is optimal!
+\end{itemize}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|l|c|l|}
+\hline
+\textbf{Function} & \textbf{Complexity} & \textbf{Reason} \\ \hline
+\texttt{SCH\_Update()} & O(1) & Only checks Task[0] due to sorted array \\ \hline
+\texttt{SCH\_Add\_Task()} & O(n) & Insertion sort: find + shift + adjust \\ \hline
+\texttt{SCH\_Delete\_Task()} & O(n) & Shift array left to compact \\ \hline
+\texttt{SCH\_Dispatch\_Tasks()} & O(n) & Reschedule uses insertion sort \\ \hline
+\end{tabular}
+\caption{Algorithm Complexity Analysis}
+\end{table}
+
+\textbf{Key advantage:} The critical path (ISR) is O(1) through \textbf{relative delay + insertion sort}, ensuring deterministic timing even with 40 concurrent tasks!
+
+\section{GitHub Repository}
+
+Complete source code available at: \texttt{https://github.com/Sentimentinals/VXL\_Lab4\_CO3010.git}
+
+\textbf{Repository contents:}
+\begin{itemize}
+    \item \texttt{Core/Src/scheduler.c}: Scheduler implementation
+    \item \texttt{Core/Inc/scheduler.h}: Scheduler header
+    \item \texttt{Core/Src/main.c}: Application code
+    \item \texttt{Core/Src/led.c}: LED control functions
+    \item \texttt{Proteus/}: Simulation files
+    \item STM32 HAL drivers and project files
+\end{itemize}
+
+\section{References}

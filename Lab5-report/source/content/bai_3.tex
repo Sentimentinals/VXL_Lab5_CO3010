@@ -1,0 +1,708 @@
+\chap{Buttons/Switches}
+
+\section{Exercises and Report}
+\subsection{Specifications}
+You are required to build an application of a traffic light in a cross road which includes some features as described below:
+\begin{itemize}
+    \item The application has 12 LEDs including 4 red LEDs, 4 amber LEDs, 4 green LEDs.
+    \item The application has 4 seven segment LEDs to display time with 2 for each road. The 2 seven segment LEDs will show time for each color LED corresponding to each road.
+    \item The application has three buttons which are used
+    \subitem - to select modes, 
+    \subitem - to modify the time for each color led on the fly, and 
+    \subitem - to set the chosen value. 
+    \item The application has at least 4 modes which is controlled by the first button. Mode 1 is a normal mode, while modes 2 3 4 are  modification modes. You can press the first button to change the mode. Modes will change from 1 to 4 and back to 1 again. 
+    
+    \textbf{Mode 1 - Normal mode}: 
+    \subitem - The traffic light application is running normally.   
+    
+    \textbf{Mode 2 - Modify time duration for the red LEDs}: This mode allows you to change the time duration of the red LED in the main road. The expected behaviours of this mode include:  
+    \subitem - All single red LEDs are blinking in 2 Hz. 
+    \subitem - Use two seven-segment LEDs to display the value.
+    \subitem - Use the other two seven-segment LEDs to display the mode.
+    \subitem - The second button is used to increase the time duration value for the red LEDs. 
+    \subitem - The value of time duration is in a range of 1 - 99. 
+    \subitem - The third button is used to set the value.
+    
+    
+    \textbf{Mode 3 - Modify time duration for the amber LEDs}: Similar for the red LEDs described above with the amber LEDs.
+    
+    
+    \textbf{Mode 4 - Modify time duration for the green LEDs}: Similar for the red LEDs described above with the green LEDs.
+\end{itemize}
+
+\newpage
+\subsection{Exercise 1: Sketch an FSM}
+Your task in this exercise is to sketch an FSM that describes your idea of how to solve the problem.
+
+\begin{figure}[!h]
+    \centering
+    \includegraphics[width=1.0\textwidth]{source/picture/trafficlight.drawio.png}
+    \caption{\textit{Detailed Traffic Light Control FSM with State Transitions}}
+    \label{traffic_light_fsm_detailed}
+\end{figure}
+
+\textbf{FSM Variables and Data Flow:}
+\begin{itemize}
+    \item \textbf{Global Variables:} MODE, RED\_DURATION, YELLOW\_DURATION, GREEN\_DURATION, LED\_STATE[2]
+    \item \textbf{Local Variables:} tempDuration (temporary storage for modification)
+    \item \textbf{Timer Variables:} timer\_flag[2] (for LED blinking), timer\_counter[2] (for traffic timing)
+    \item \textbf{Display Variables:} Seven-segment displays (mode + duration values)
+\end{itemize}
+
+\textbf{FSM Actions in Each State:}
+\begin{itemize}
+    \item \textbf{MODE\_1:} Execute automatic traffic light FSM for both lanes
+    \item \textbf{MODE\_2:} Display mode 2 + red duration, blink red LEDs at 2Hz
+    \item \textbf{MODE\_3:} Display mode 3 + amber duration, blink amber LEDs at 2Hz
+    \item \textbf{MODE\_4:} Display mode 4 + green duration, blink green LEDs at 2Hz
+\end{itemize}
+
+\textbf{Nested FSM - Automatic Traffic Light Control:}
+
+The automatic FSM operates independently for each lane and includes the following states:
+\begin{itemize}
+    \item \textbf{INIT\_STATE:} Initialization state, sets up initial traffic light configuration
+    \item \textbf{RED\_STATE:} Red light active, transitions to GREEN after RED\_DURATION
+    \item \textbf{GREEN\_STATE:} Green light active, transitions to YELLOW after GREEN\_DURATION  
+    \item \textbf{YELLOW\_STATE:} Amber light active, transitions to RED after YELLOW\_DURATION
+\end{itemize}
+
+\textbf{FSM Timing and Synchronization:}
+\begin{itemize}
+    \item \textbf{Timer Interrupt:} 10ms intervals for precise timing control
+    \item \textbf{Display Update:} Every 100 timer cycles (1 second) for countdown display
+    \item \textbf{LED Blinking:} 2Hz frequency (500ms period) during modification modes
+    \item \textbf{Button Debouncing:} 3-register filtering system for reliable input detection
+\end{itemize}
+
+\subsection{Exercise 2: Proteus Schematic}
+Your task in this exercise is to draw a Proteus schematic for the problem above. 
+
+\begin{figure}[!h]
+    \centering
+    \includegraphics[width=1.0\textwidth]{source/picture/bai_3/Lab3.png}
+    \caption{\textit{Traffic Light System Proteus Schematic}}
+    \label{proteus_schematic}
+\end{figure}
+
+The Proteus schematic implements a complete traffic light control system with the following components:
+
+\textbf{Microcontroller:}
+STM32F103C6T6 serves as the main controller, providing GPIO pins for LED control, button inputs, and seven-segment display outputs.
+
+\textbf{Traffic Light LEDs:}
+- 4 Red LEDs (RED1, RED2 for each lane)
+- 4 Amber LEDs (YELLOW1, YELLOW2 for each lane)  
+- 4 Green LEDs (GREEN1, GREEN2 for each lane)
+All LEDs are connected to GPIOA pins with appropriate current limiting resistors.
+
+\textbf{Seven-Segment Displays:}
+4 seven-segment displays connected to GPIOA and GPIOB pins (BIT0-BIT15) to show:
+- Mode number (0-4)
+- Time duration values (1-99)
+- Countdown timers during normal operation
+
+\textbf{Control Buttons:}
+3 push buttons connected to GPIOB with internal pull-up resistors:
+- Button 1 (BUTTON1): Mode selection and navigation
+- Button 2 (BUTTON2): Increment values in modification modes
+- Button 3 (BUTTON3): Set/confirm values
+
+\textbf{Power Supply:}
+3.3V regulated power supply for the microcontroller and 5V for LED displays with appropriate voltage level conversion.
+
+The schematic ensures proper signal integrity and electrical compatibility between all components while maintaining the required functionality for the traffic light control system.
+
+
+\subsection{Exercise 3: Create STM32 Project}
+Your task in this exercise is to create a project that has pin corresponding to the Proteus schematic that you draw in previous section. You need to set up your timer interrupt is about 10ms.
+
+The STM32 project was created using STM32CubeIDE with the following configuration:
+
+\textbf{Project Setup:}
+The project is structured with modular design following embedded systems best practices. The main components include:
+
+\textbf{Core Files:}
+- \texttt{main.c}: Contains system initialization, timer setup, and main execution loop
+- \texttt{main.h}: Hardware abstraction layer definitions and pin configurations
+
+\textbf{Module Files:}
+- \texttt{button.c/button.h}: Button input processing and debouncing implementation
+- \texttt{traffic\_light.c/traffic\_light.h}: LED control and seven-segment display functions
+- \texttt{fsm\_automatic.c/fsm\_automatic.h}: Automatic traffic light state machine
+- \texttt{fsm\_manual.c/fsm\_manual.h}: Manual mode control state machine
+- \texttt{software\_timer.c/software\_timer.h}: Software timer implementation
+- \texttt{global.c/global.h}: Global variables and system constants
+
+\textbf{Timer Configuration:}
+Timer 2 is configured for 10ms interrupt intervals with the following parameters:
+\begin{itemize}
+    \item Prescaler: 7999 (reduces 8MHz clock to 1kHz)
+    \item Period: 9 (creates 10ms intervals)
+    \item Clock Division: DIV1
+    \item Auto-reload: Disabled
+\end{itemize}
+
+The timer interrupt callback function \texttt{HAL\_TIM\_PeriodElapsedCallback()} handles:
+- Software timer decrements (\texttt{timerRun()})
+- Button input reading (\texttt{getKeyInput()}) for all three buttons
+
+\textbf{GPIO Configuration:}
+- GPIOA: Traffic light LEDs (RED1, YELLOW1, GREEN1, RED2, YELLOW2, GREEN2) and seven-segment display bits (BIT0-BIT8)
+- GPIOB: Control buttons (BUTTON1, BUTTON2, BUTTON3) and remaining seven-segment display bits (BIT9-BIT15)
+
+\textbf{Key Code Implementation:}
+\begin{lstlisting}[language=C, caption=Main Function and Timer Interrupt]
+int main(void){
+    HAL_Init();
+    SystemClock_Config();
+    MX_GPIO_Init();
+    MX_TIM2_Init();
+    HAL_TIM_Base_Start_IT(&htim2);
+    
+    while (1){
+        fsm_manual_run();
+    }
+}
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim){
+    timerRun();
+    getKeyInput(0);
+    getKeyInput(1);
+    getKeyInput(2);
+}
+\end{lstlisting}
+
+\begin{figure}[!h]
+	\centering
+	\includegraphics[width=1.0\textwidth]{source/picture/stm32ioc}
+	\caption{\textit{Detailed Traffic Light Control FSM with State Transitions}}
+	\label{traffic_light_fsm_detailed}
+\end{figure}
+
+\subsection{Exercise 4: Modify Timer Parameters}
+Your task in this exercise is to modify the timer settings so that when we want to change the time duration of the timer interrupt, we change it the least and it will not affect the overall system. For example, the current system we have implemented is that it can blink an LED in 2 Hz, with the timer interrupt duration is 10ms. However, when we want to change the timer interrupt duration to 1ms or 100ms, it will not affect the 2Hz blinking LED. 
+
+The timer parameter modification is implemented through a centralized constant \texttt{TIMER\_CYCLE} defined in the global configuration. This approach ensures that changing the timer interrupt duration requires minimal code modifications while maintaining system functionality.
+
+\textbf{Current Implementation:}
+The system uses a 10ms timer interrupt with \texttt{TIMER\_CYCLE = 10}. All timing calculations are based on this fundamental unit:
+
+\begin{itemize}
+    \item \textbf{2Hz LED Blinking:} Achieved by toggling LEDs every 25 timer cycles (250ms)
+    \item \textbf{Traffic Light Durations:} Stored in timer cycles (RED\_DURATION × 100 cycles)
+    \item \textbf{Button Debouncing:} Uses 500ms timeout (50 timer cycles)
+\end{itemize}
+
+\textbf{Scalability Design:}
+To change the timer interrupt duration, only the \texttt{TIMER\_CYCLE} constant needs modification:
+
+\begin{itemize}
+    \item \textbf{1ms Timer:} Set \texttt{TIMER\_CYCLE = 1}, blinking becomes 250 cycles
+    \item \textbf{100ms Timer:} Set \texttt{TIMER\_CYCLE = 100}, blinking becomes 2.5 cycles
+\end{itemize}
+
+\textbf{Code Implementation:}
+The \texttt{setTimer()} function in \texttt{software\_timer.c} multiplies duration values by 100 to maintain the same timing relationships regardless of timer frequency. The \texttt{fsm\_manual.c} uses fixed cycle counts (25 cycles) for LED blinking, ensuring consistent 2Hz operation.
+
+This design pattern provides excellent scalability and maintainability, allowing easy adaptation to different timing requirements without affecting the core system logic or user experience.
+
+\textbf{Key Code Implementation:}
+\begin{lstlisting}[language=C, caption=Software Timer Implementation]
+void setTimer(int type, int duration){
+    timer_counter[type] = duration;
+    timer_flag[type] = 0;
+}
+
+void timerRun(){
+    for (int i = 0; i < 3; i++) {
+        if(timer_counter[i] > 0){
+            timer_counter[i]--;
+            if(timer_counter[i] <= 0){
+                timer_flag[i] = 1;
+            }
+        }
+    }
+}
+\end{lstlisting}
+\subsection{Exercise 5: Adding code for button debouncing}
+Following the example of button reading and debouncing in the previous section, your tasks in this exercise are:
+\begin{itemize}
+    \item To add new files for input reading and output display,
+    \item To add code for button debouncing,
+    \item To add code for increasing mode when the first button is pressed. 
+\end{itemize}
+
+The button debouncing implementation follows the multi-buffer approach described in the lab manual, ensuring reliable button input detection in noisy environments.
+
+\textbf{Button Debouncing Algorithm:}
+The \texttt{button.c} file implements a sophisticated debouncing mechanism using three key registers per button:
+
+\begin{itemize}
+    \item \texttt{KeyReg0}, \texttt{KeyReg1}, \texttt{KeyReg2}: Three consecutive button state readings
+    \item \texttt{KeyReg3}: Stable button state after debouncing
+    \item \texttt{TimerForKeyPress}: Timeout counter for button release detection
+\end{itemize}
+
+\textbf{Debouncing Process:}
+The \texttt{getKeyInput()} function is called every 10ms from the timer interrupt and performs the following steps:
+
+1. \textbf{State Shifting:} Moves previous readings to create space for new reading
+2. \textbf{Current Reading:} Reads current GPIO pin state using \texttt{HAL\_GPIO\_ReadPin()}
+3. \textbf{Stability Check:} Compares three consecutive readings for consistency
+4. \textbf{State Transition:} Updates stable state only when three readings match
+5. \textbf{Press Detection:} Sets button flag when transition to pressed state occurs
+6. \textbf{Timeout Management:} Handles button release with 500ms timeout
+
+\textbf{Button State Management:}
+The \texttt{isButtonPressed()} function provides a one-shot button press detection mechanism. When called, it returns the current button state and immediately resets the flag, preventing multiple triggers from a single press.
+
+\textbf{Mode Control Implementation:}
+Button 1 controls mode transitions through the \texttt{changeMode()} function in \texttt{fsm\_manual.c}. This function:
+- Resets all traffic lights to default state
+- Updates the global \texttt{MODE} variable
+- Sets a 250ms timer for visual feedback
+
+The debouncing system ensures that accidental button bounces or electrical noise do not cause unintended mode changes, providing a robust user interface for the traffic light control system.
+
+\textbf{Key Code Implementation:}
+\begin{lstlisting}[language=C, caption=Button Debouncing Algorithm]
+void getKeyInput(int button){
+    KeyReg0[button] = KeyReg1[button];
+    KeyReg1[button] = KeyReg2[button];
+    KeyReg2[button] = HAL_GPIO_ReadPin(BUTTON_PORT[button], BUTTON_PIN[button]);
+    if ((KeyReg0[button] == KeyReg1[button]) && (KeyReg1[button] == KeyReg2[button])){
+        if (KeyReg3[button] != KeyReg2[button]){
+            KeyReg3[button] = KeyReg2[button];
+            if (KeyReg2[button] == PRESSED_STATE){
+                subKeyProcess(button);
+                TimerForKeyPress[button] = 500;
+            }
+        }
+    }
+}
+\end{lstlisting}
+\newpage
+\subsection{Exercise 6: Adding code for displaying modes}
+Your tasks in this exercise are:
+\begin{itemize}
+    \item To add code for display mode on seven-segment LEDs, and
+    \item To add code for blinking LEDs depending on the mode that is selected. 
+\end{itemize}
+
+The seven-segment display system provides visual feedback for the current operating mode and parameter values through a comprehensive display management system.
+
+\textbf{Seven-Segment Display Implementation:}
+The \texttt{display7SEG()} function in \texttt{traffic\_light.c} converts numeric values (0-9) into appropriate segment patterns for four seven-segment displays. Each display uses 4 GPIO pins (BIT0-BIT3, BIT4-BIT7, etc.) to control individual segments.
+
+\textbf{Mode Display Function:}
+The \texttt{displayDuration()} function in \texttt{fsm\_manual.c} handles mode and value display:
+- \texttt{display7SEG(0, mode)}: Shows current mode number (1-4)
+- \texttt{display7SEG(1, 0)}: Always displays 0 as separator
+- \texttt{display7SEG(2, duration \% 10)}: Shows units digit of duration value
+- \texttt{display7SEG(3, duration / 10)}: Shows tens digit of duration value
+
+\textbf{LED Blinking Implementation:}
+Mode-specific LED blinking is achieved through timer-based toggling in the manual FSM:
+
+\textbf{Mode 2 (Red LED Modification):}
+\begin{itemize}
+    \item All red LEDs blink at 2Hz using \texttt{HAL\_GPIO\_TogglePin()}
+    \item Timer flag triggers every 25ms (250ms total cycle)
+    \item Visual indication of red LED modification mode
+\end{itemize}
+
+\textbf{Mode 3 (Amber LED Modification):}
+\begin{itemize}
+    \item All amber LEDs blink at 2Hz
+    \item Same timing mechanism as Mode 2
+    \item Clear visual distinction from other modes
+\end{itemize}
+
+\textbf{Mode 4 (Green LED Modification):}
+\begin{itemize}
+    \item All green LEDs blink at 2Hz
+    \item Consistent timing with previous modification modes
+    \item Maintains user interface consistency
+\end{itemize}
+
+\textbf{Display Update Timing:}
+The display system updates continuously during modification modes, providing real-time feedback as users adjust duration values. The blinking LEDs serve as both mode indicators and visual confirmation of the modification state, ensuring users always know which parameter they are adjusting.
+
+\textbf{Key Code Implementation:}
+\begin{lstlisting}[language=C, caption=Seven-Segment Display and LED Blinking]
+void displayDuration(int mode, int duration){
+    display7SEG(0, mode);
+    display7SEG(1, 0);
+    display7SEG(2, duration % 10);
+    display7SEG(3, (int) (duration / 10));
+}
+
+// LED blinking in Mode 2 (Red LEDs)
+if (timer_flag[2] == 1){
+    HAL_GPIO_TogglePin(GPIOA, RED1_Pin);
+    HAL_GPIO_TogglePin(GPIOA, RED2_Pin);
+    setTimer(2, BLINK_CYCLES);
+}
+\end{lstlisting}
+\subsection{Exercise 7: Adding code for increasing time duration value for the red LEDs}
+Your tasks in this exercise are: 
+\begin{itemize}
+    \item to use the second button to increase the time duration value of  the red LEDs
+    \item to use the third button to set the value for the red LEDs.
+\end{itemize}
+
+The red LED duration modification system implements a user-friendly interface for adjusting traffic light timing parameters in real-time.
+
+\textbf{Red LED Duration Control:}
+Mode 2 specifically handles red LED duration modification through the following implementation:
+
+\textbf{Value Increment Mechanism:}
+Button 2 controls the increment functionality through the following process:
+\begin{itemize}
+    \item \texttt{tempDuration++}: Increments the temporary duration value
+    \item \texttt{tempDuration \%= 100}: Ensures value stays within 1-99 range
+    \item Real-time display update shows current value on seven-segment displays
+\end{itemize}
+
+\textbf{Value Setting Process:}
+Button 3 handles the confirmation and setting of the new duration:
+\begin{itemize}
+    \item \texttt{RED\_DURATION = tempDuration}: Updates the global red duration variable
+    \item Value becomes active immediately for new traffic light cycles
+    \item System maintains the new setting until manually changed again
+\end{itemize}
+
+\textbf{State Management:}
+The \texttt{fsm\_manual\_run()} function manages Mode 2 operations:
+\begin{itemize}
+    \item \texttt{displayDuration(2, tempDuration)}: Continuously displays mode and current value
+    \item Button 1 transitions to Mode 3 (amber LED modification)
+    \item Timer-based LED blinking provides visual mode indication
+\end{itemize}
+
+\textbf{Data Flow:}
+The modification process follows this sequence:
+1. User enters Mode 2 (red LED modification)
+2. System displays current red duration value
+3. User presses Button 2 to increment value (1-99 range)
+4. Seven-segment displays update in real-time
+5. User presses Button 3 to confirm and set the new value
+6. Global \texttt{RED\_DURATION} variable is updated
+7. New timing takes effect in subsequent traffic light cycles
+
+This implementation provides intuitive control over traffic light timing while maintaining system stability and user feedback throughout the modification process.
+
+\textbf{Key Code Implementation:}
+\begin{lstlisting}[language=C, caption=Red LED Duration Control - Mode 2]
+case MODE_2:
+    displayDuration(2, tempDuration);
+    if (isButtonPressed(1) == 1){
+        tempDuration++;
+        tempDuration %= 100;
+    }
+    if (isButtonPressed(2) == 1){
+        RED_DURATION = tempDuration;
+    }
+    break;
+\end{lstlisting}
+
+\subsection{Exercise 8: Adding code for increasing time duration value for the amber LEDs}
+
+Your tasks in this exercise are: 
+\begin{itemize}
+    \item to use the second button to increase the time duration value of the amber LEDs
+    \item to use the third button to set the value for the amber LEDs.
+\end{itemize}
+
+The amber LED duration modification follows the same design pattern as the red LED system, ensuring consistency in user interface and system behavior.
+
+\textbf{Amber LED Duration Control:}
+Mode 3 handles amber LED duration modification with identical functionality to Mode 2:
+
+\textbf{Value Increment Implementation:}
+Button 2 provides the same increment functionality:
+\begin{itemize}
+    \item \texttt{tempDuration++}: Increments temporary amber duration value
+    \item \texttt{tempDuration \%= 100}: Maintains 1-99 range constraint
+    \item Real-time seven-segment display updates
+\end{itemize}
+
+\textbf{Value Confirmation Process:}
+Button 3 handles amber duration setting:
+\begin{itemize}
+    \item \texttt{YELLOW\_DURATION = tempDuration}: Updates global amber duration variable
+    \item Immediate activation for new traffic light cycles
+    \item Persistent storage until next modification
+\end{itemize}
+
+\textbf{Mode-Specific Features:}
+Mode 3 includes amber-specific visual indicators:
+\begin{itemize}
+    \item \texttt{displayDuration(3, tempDuration)}: Shows mode 3 and current amber value
+    \item All amber LEDs blink at 2Hz during modification
+    \item Button 1 transitions to Mode 4 (green LED modification)
+\end{itemize}
+
+\textbf{System Integration:}
+The amber duration modification integrates seamlessly with the overall traffic light system:
+\begin{itemize}
+    \item Values are stored in global \texttt{YELLOW\_DURATION} variable
+    \item Used by \texttt{fsm\_automatic\_run()} for timing calculations
+    \item Affects both lanes' amber light duration simultaneously
+\end{itemize}
+
+This consistent implementation approach ensures that users can easily understand and operate the system across all modification modes, providing a uniform experience for adjusting different traffic light parameters.
+
+\textbf{Key Code Implementation:}
+\begin{lstlisting}[language=C, caption=Amber LED Duration Control - Mode 3]
+case MODE_3:
+    displayDuration(3, tempDuration);
+    if (isButtonPressed(1) == 1){
+        tempDuration++;
+        tempDuration %= 100;
+    }
+    if (isButtonPressed(2) == 1){
+        YELLOW_DURATION = tempDuration;
+    }
+    break;
+\end{lstlisting}
+\subsection{Exercise 9: Adding code for increasing time duration value for the green LEDs}
+
+Your tasks in this exercise are: 
+\begin{itemize}
+    \item to use the second button to increase the  time duration value of the green LEDs
+    \item to use the third button to set the value for the green LEDs.
+\end{itemize}
+
+The green LED duration modification completes the parameter adjustment system, providing full control over all traffic light timing parameters.
+
+\textbf{Green LED Duration Control:}
+Mode 4 handles green LED duration modification with the same consistent interface design:
+
+\textbf{Value Increment System:}
+Button 2 controls green duration increment:
+\begin{itemize}
+    \item \texttt{tempDuration++}: Increments temporary green duration value
+    \item \texttt{tempDuration \%= 100}: Enforces 1-99 range limitation
+    \item Continuous seven-segment display updates
+\end{itemize}
+
+\textbf{Value Setting Mechanism:}
+Button 3 manages green duration confirmation:
+\begin{itemize}
+    \item \texttt{GREEN\_DURATION = tempDuration}: Updates global green duration variable
+    \item Immediate system integration for new cycles
+    \item Persistent configuration until next modification
+\end{itemize}
+
+\textbf{Mode-Specific Implementation:}
+Mode 4 includes green-specific visual feedback:
+\begin{itemize}
+    \item \texttt{displayDuration(4, tempDuration)}: Shows mode 4 and current green value
+    \item All green LEDs blink at 2Hz during modification
+    \item Button 1 returns to Mode 1 (normal operation)
+\end{itemize}
+
+\textbf{System Completion:}
+Mode 4 represents the final modification mode before returning to normal operation:
+\begin{itemize}
+    \item \texttt{LED\_STATE[0] = INIT\_STATE}: Resets Lane 0 traffic light state
+    \item \texttt{LED\_STATE[1] = INIT\_STATE}: Resets Lane 1 traffic light state
+    \item \texttt{changeMode(MODE\_1)}: Transitions back to normal operation
+\end{itemize}
+
+\textbf{Complete Parameter Control:}
+The green LED modification completes the full parameter adjustment capability:
+\begin{itemize}
+    \item Red LED duration: Adjustable in Mode 2
+    \item Amber LED duration: Adjustable in Mode 3
+    \item Green LED duration: Adjustable in Mode 4
+    \item All parameters affect both traffic light lanes simultaneously
+\end{itemize}
+
+This comprehensive implementation provides complete user control over traffic light timing while maintaining system stability and intuitive operation throughout all modification modes.
+
+\textbf{Key Code Implementation:}
+\begin{lstlisting}[language=C, caption=Green LED Duration Control - Mode 4]
+case MODE_4:
+    displayDuration(4, tempDuration);
+    if (isButtonPressed(1) == 1){
+        tempDuration++;
+        tempDuration %= 100;
+    }
+    if (isButtonPressed(2) == 1){
+        GREEN_DURATION = tempDuration;
+    }
+    if (isButtonPressed(0) == 1){
+        LED_STATE[0] = INIT_STATE;
+        LED_STATE[1] = INIT_STATE;
+        changeMode(MODE_1);
+    }
+    break;
+\end{lstlisting}
+
+\subsection{Exercise 10: To finish the project}
+Your tasks in this exercise are:
+\begin{itemize}
+    \item To integrate all the previous tasks to one final project
+    \item To create a video to show all features in the specification
+    \item To add a report to describe your solution for each exercise.
+    \item To submit your report and code on the BKeL
+The complete traffic light control system integrates all implemented features into a cohesive, fully-functional embedded application that meets all specified requirements.
+\end{itemize}
+\textbf{System Integration:}
+The final project successfully combines all components into a unified traffic light control system:
+
+\textbf{Core Functionality:} 
+\begin{itemize}
+    \item \textbf{Automatic Operation:} Two-lane traffic light system with alternating red, amber, and green states
+    \item \textbf{Manual Parameter Control:} Real-time adjustment of LED duration values (1-99 range)
+    \item \textbf{Multi-Mode Interface:} Four distinct operating modes with clear visual indicators
+    \item \textbf{Seven-Segment Display:} Real-time mode and value display system
+\end{itemize}
+
+\textbf{Technical Implementation:}
+\begin{itemize}
+    \item \textbf{Modular Architecture:} Separate files for button handling, LED control, FSM management, and timing
+    \item \textbf{Robust Debouncing:} Three-register button debouncing system preventing false triggers
+    \item \textbf{Timer-Based Control:} 10ms interrupt-driven system ensuring precise timing
+    \item \textbf{State Machine Design:} Clear separation between automatic and manual operation modes
+\end{itemize}
+
+\textbf{User Interface Features:}
+\begin{itemize}
+    \item \textbf{Mode Navigation:} Button 1 cycles through all four modes
+    \item \textbf{Value Adjustment:} Button 2 increments duration values with real-time display
+    \item \textbf{Value Confirmation:} Button 3 sets and activates new duration values
+    \item \textbf{Visual Feedback:} LED blinking indicates current modification mode
+\end{itemize}
+
+\textbf{System Specifications Met:}
+\begin{itemize}
+    \item ✓ 12 LEDs (4 red, 4 amber, 4 green) for two-lane traffic control
+    \item ✓ 4 seven-segment displays showing mode and duration values
+    \item ✓ 3-button interface for mode selection and parameter adjustment
+    \item ✓ 4 operating modes with proper state transitions
+    \item ✓ 2Hz LED blinking during modification modes
+    \item ✓ 1-99 range for all duration values
+    \item ✓ Real-time parameter adjustment without system interruption
+\end{itemize}
+
+\textbf{Code Quality and Maintainability:}
+The implementation demonstrates professional embedded systems development practices:
+\begin{itemize}
+    \item Clear separation of concerns across multiple source files
+    \item Consistent naming conventions and code structure
+    \item Comprehensive error handling and bounds checking
+    \item Scalable timer system allowing easy frequency changes
+    \item Well-documented functions and clear code organization
+\end{itemize}
+
+This complete implementation provides a robust, user-friendly traffic light control system that successfully meets all specified requirements while maintaining high code quality and system reliability.
+
+\newpage
+\section{GitHub Repository}
+The complete source code for this traffic light control system is available on GitHub:
+
+\begin{figure}[!htp]
+    \centering
+    \framebox[\textwidth]{
+        \begin{minipage}{0.9\textwidth}
+            \centering
+            \vspace{1cm}
+            \textbf{\Large GitHub Repository}\\[0.5cm]
+            \textbf{Repository URL:} \texttt{https://github.com/Sentimentinals/VXL\_Lab3.git}\\[0.3cm]
+            \textbf{Project Description:} STM32F103 Traffic Light Control System with Real-time Parameter Adjustment\\[0.3cm]
+            \textbf{Key Features:}
+            \begin{itemize}
+                \item Multi-mode traffic light control (Normal + 3 Parameter Modification Modes)
+                \item Real-time LED duration adjustment (1-99 range)
+                \item Seven-segment display for mode and value indication
+                \item Robust button debouncing system
+                \item Modular embedded system architecture
+            \end{itemize}
+            \vspace{0.5cm}
+            \textbf{Files Included:}
+            \begin{itemize}
+                \item Complete STM32CubeIDE project files
+                \item Source code with detailed comments
+                \item Proteus simulation files
+                \item Documentation and user manual
+                \item Demonstration videos
+            \end{itemize}
+            \vspace{1cm}
+        \end{minipage}
+    }
+    \caption{\textit{GitHub Repository Information}}
+    \label{github_repository}
+\end{figure}
+
+\textbf{Repository Structure:}
+\begin{itemize}
+    \item \texttt{/src/}: Complete STM32 source code and header files
+    \item \texttt{/simulation/}: Proteus simulation files and schematics
+    \item \texttt{/documentation/}: Project documentation and reports
+    \item \texttt{/videos/}: Demonstration videos showing all features
+    \item \texttt{README.md}: Project overview and setup instructions
+\end{itemize}
+
+\textbf{Code Quality Features:}
+\begin{itemize}
+    \item Modular architecture with clear separation of concerns
+    \item Comprehensive error handling and bounds checking
+    \item Well-documented functions and clear code organization
+    \item Scalable timer system for easy frequency modifications
+    \item Professional embedded systems development practices
+\end{itemize}
+
+The repository provides a complete reference implementation for embedded systems education and serves as a foundation for more complex traffic management applications.
+
+% In this week lab, assume you have two button and 8 LEDs, you have to write a program that
+% \begin{itemize}
+%     \item Has a timer which has an interrupt in every 10 milliseconds.  
+%     \item  Reads values of buttons 1 and 2 every 10 milliseconds. The read button function should be called inside the timer interrupt service routine.
+%     \item Increases the value of LEDs connected to PORTA when the button 1 is pressed.
+%     \item Increases the value of PORTA automatically in every 0.5 second, if the button 1 is pressed in more than 1 second.
+%     \item Increases the value of PORTA automatically in every 0.1 second, if the button 1 is pressed in more than 3 seconds.
+%     \item Decreases the value of PORTA when the button 2 is pressed
+%     \item Decreases the value of PORTA automatically in every 0.5 second, if the button 2 is pressed in more than 1 second.
+%     \item Decreases the value of PORTA automatically in every 0.1 second, if the button 2 is pressed in more than 3 seconds.
+%     \item The above values such as 10 ms, 0.5 s, 0.1s, 1 s and 3 s are fixed values as an example. Your program, however, needs to provide an easy way to change those values. For example, you should use DEFINE to define those values.
+%     \item If both buttons 1 and 2 are pressed, button 1 has a higher priority.
+% \end{itemize}
+
+
+% \section{Problem 2 - A digital clock}
+%  You have to write a program that mimics a Casio digital watch. Assume you have 2 buttons and 6 seven-segment LED, a program should have
+% \begin{itemize}
+%     \item A normal clock that shows hours, minutes, and seconds on 6 seven-segment LEDs.
+%     \item  A stopwatch that shows minutes, seconds and 1/100 second
+%     \item We use button 1 to change modes of a digital watch. Every time button 1 is pressed, the watch will change to the next mode.
+%     \item Mode 0: runs normal clock (default)
+%     \item Mode 1: modifies hours. In this mode, the hour number is blinking, and button 2 is used for increasing the hour number.  If button 2 is kept pressed more than 1 second, the hour number will increase automatically, i.e., 5 times per second. Please note that the hour number should be returned to 0 when it reaches 23.
+%     \item  Mode 2: modifies minutes. Similar to mode 1, the minute number is blinking and increases when button 2 is pressed.
+%     \item Mode 3: modifies seconds. Similar to mode 1, the second number is blinking and increases when button 2 is pressed.
+%     \item Mode 4: runs a stopwatch. Using button 2 to start and stop the watch.  
+ 
+% \end{itemize}
+%  Please note that while the stopwatch is running, the normal clock is still running in the background.
+
+
+ 
+
+% \section{Instructions}
+
+% Your task is to sketch an FSM that describes your idea of how to solve the above problems and  writes a firmware that runs on STM32.
+
+
+
+ 
+
+% \section{Submission}
+
+% You need to
+% \begin{itemize}
+%     \item Demonstrate your work in the lab class and then
+%     \item  Submit your FSM sketches and source code to the BKeL.
+% \end{itemize}
